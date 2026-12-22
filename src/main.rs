@@ -17,8 +17,9 @@ use tokio::signal;
 #[clap(version, about, long_about = None)]
 #[clap(about = "Peer to peer filesharing")]
 struct Cli {
-    #[clap(subcommand)]
-    command: CliCommand,
+    /// Command to run. When omitted, the application starts its local web service.
+    #[command(subcommand)]
+    command: Option<CliCommand>,
     /// Where to host UI, or where to expect it to be hosted
     #[arg(
         short,
@@ -119,7 +120,16 @@ async fn main() -> anyhow::Result<()> {
     }
     env_logger::init();
 
-    match cli.command {
+    let command = cli.command.unwrap_or(CliCommand::Start {
+        share_dir: Vec::new(),
+        storage: None,
+        download_dir: None,
+        no_mdns: false,
+        stun_server: Vec::new(),
+        local_address: None,
+    });
+
+    match command {
         CliCommand::Start {
             storage,
             share_dir,

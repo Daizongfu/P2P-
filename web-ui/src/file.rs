@@ -107,7 +107,7 @@ pub fn File(file: File, is_shared: bool, context: FileDisplayContext) -> impl In
             let app_ctx = app_context_1.clone();
             let peer = peer_for_download.clone();
             Either::Left(view! {
-                <span title="Download">
+                <span title="下载">
                     <Button
                         icon=icondata::FiDownload
                         on:click=move |event: leptos::ev::MouseEvent| {
@@ -234,13 +234,13 @@ pub fn File(file: File, is_shared: bool, context: FileDisplayContext) -> impl In
                             DownloadStatus::Downloaded(_) => {
                                 if is_dir {
                                     EitherOf6::B(
-                                        view! { <span class="status-pill status-pill--complete">"Downloaded"</span> },
+                                        view! { <span class="status-pill status-pill--complete">"已下载"</span> },
                                     )
                                 } else {
                                     let file_path = file_name.get();
                                     EitherOf6::C(
                                         view! {
-                                            <span class="status-pill status-pill--complete">"Downloaded"</span>
+                                            <span class="status-pill status-pill--complete">"已下载"</span>
                                             <Preview file_path=&file_path shared=is_shared />
                                         },
                                     )
@@ -248,7 +248,7 @@ pub fn File(file: File, is_shared: bool, context: FileDisplayContext) -> impl In
                             }
                             DownloadStatus::Requested(_) => {
                                 EitherOf6::D(
-                                    view! { <span class="status-pill status-pill--pending">"Requested"</span> },
+                                    view! { <span class="status-pill status-pill--pending">"等待下载"</span> },
                                 )
                             }
                             DownloadStatus::Downloading { bytes_read, .. } => {
@@ -332,12 +332,12 @@ pub fn DownloadingFile(bytes_read: u64, size: Option<u64>) -> impl IntoView {
             {match size {
                 Some(size) if size > 0 => {
                     format!(
-                        "Downloading {} / {}...",
+                        "正在下载 {} / {}……",
                         display_bytes(bytes_read),
                         display_bytes(size),
                     )
                 }
-                _ => format!("Downloading {}...", display_bytes(bytes_read)),
+                _ => format!("正在下载 {}……", display_bytes(bytes_read)),
             }}
         </span>
     }
@@ -413,7 +413,7 @@ pub fn UploadingFile(bytes_read: u64, total_size: u64, speed: u64) -> impl IntoV
         <ProgressBar value />
         <span class="download-progress-text">
             {format!(
-                "Uploading {} / {} ({}/s)",
+                "正在上传 {} / {}（{}/秒）",
                 display_bytes(bytes_read),
                 display_bytes(total_size),
                 display_bytes(speed),
@@ -440,11 +440,11 @@ fn Preview<'a>(file_path: &'a str, shared: bool) -> impl IntoView {
                         rel="noopener noreferrer"
                         on:click=move |event| event.stop_propagation()
                     >
-                        <Button size=ButtonSize::Small>"View"</Button>
+                        <Button size=ButtonSize::Small>"查看"</Button>
                     </a>
                 </span>
             })
         }
-        None => Either::Right(view! { <span>"Cannot get URL"</span> }),
+        None => Either::Right(view! { <span>"无法获取链接"</span> }),
     }
 }

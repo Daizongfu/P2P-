@@ -59,27 +59,27 @@ pub fn Search(search_results: ReadSignal<Vec<PeerPath>>) -> impl IntoView {
         } else if app_context.get_peers.get().is_empty() {
             view! {
                 <div class="empty-state">
-                    <strong>"No peers connected"</strong>
-                    <p>"Connect to a peer before searching their shared files."</p>
+                    <strong>"暂无已连接设备"</strong>
+                    <p>"请先连接设备，再搜索对方共享的文件。"</p>
                 </div>
             }
             .into_any()
         } else if last_query.get().is_none() {
             view! {
                 <div class="empty-state empty-state--quiet">
-                    <strong>"Search connected peers"</strong>
-                    <p>"Enter a filename, folder, or extension to find shared files."</p>
+                    <strong>"搜索已连接的设备"</strong>
+                    <p>"输入文件名、文件夹名或扩展名，查找共享文件。"</p>
                 </div>
             }
             .into_any()
         } else {
             view! {
                 <div class="empty-state">
-                    <strong>"No matches"</strong>
+                    <strong>"没有找到匹配项"</strong>
                     <p>
                         {move || {
                             format!(
-                                "No files matched \"{}\".",
+                                "没有找到与“{}”匹配的文件。",
                                 last_query.get().unwrap_or_default(),
                             )
                         }}
@@ -91,20 +91,20 @@ pub fn Search(search_results: ReadSignal<Vec<PeerPath>>) -> impl IntoView {
     };
 
     view! {
-        <h2 class="text-xl">"Search files"</h2>
-        <p class="section-intro">"Search across all currently connected peers."</p>
+        <h2 class="text-xl">"搜索文件"</h2>
+        <p class="section-intro">"在所有已连接的设备中搜索。"</p>
         <form on:submit=do_search>
             <Flex class="form-row">
                 <Input
                     rules=vec![InputRule::required(true.into())]
                     value=input_value
-                    placeholder="Search filenames, folders, or extensions"
+                    placeholder="搜索文件名、文件夹或扩展名"
                 >
                     <InputPrefix slot>
                         <Icon icon=icondata::ImSearch />
                     </InputPrefix>
                 </Input>
-                <Button button_type=ButtonType::Submit>"Search"</Button>
+                <Button button_type=ButtonType::Submit>"搜索"</Button>
             </Flex>
         </form>
         {show_results}

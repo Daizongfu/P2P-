@@ -417,7 +417,7 @@ pub fn ErrorMessage(message: String, children: Children) -> impl IntoView {
     view! {
         <MessageBar intent=MessageBarIntent::Error>
             <MessageBarBody>
-                <MessageBarTitle>"Error"</MessageBarTitle>
+                <MessageBarTitle>"错误"</MessageBarTitle>
                 {message}
             </MessageBarBody>
             {children()}
@@ -459,11 +459,11 @@ impl std::fmt::Display for AppError {
             AppError::WsConnection => {
                 write!(
                     f,
-                    "Cannot connect to harddrive-party over websocket. Is harddrive party runnng?"
+                    "无法通过 WebSocket 连接到 P2P 视频直传。请确认程序正在运行。"
                 )
             }
             AppError::PeerConnection(announce_address, message) => {
-                write!(f, "Cannot connect to peer {announce_address}: {message}")
+                write!(f, "无法连接到设备 {announce_address}：{message}")
             }
             AppError::Client(client_error) => {
                 write!(f, "{client_error}")

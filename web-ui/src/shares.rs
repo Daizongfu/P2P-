@@ -38,19 +38,19 @@ pub fn Shares(
     };
 
     view! {
-        <h2 class="text-xl">"Shared files"</h2>
+        <h2 class="text-xl">"共享文件"</h2>
         <Flex vertical=true>
             <form class="share-form" on:submit=add_share>
                 <p class="section-intro">
-                    "Add a local directory and make it visible to connected peers."
+                    "添加本地文件夹，让已连接的设备可以访问其中的文件。"
                 </p>
                 <Flex class="form-row">
-                    <Input value=add_share_value placeholder="Directory path">
+                    <Input value=add_share_value placeholder="文件夹路径">
                         <InputPrefix slot>
                             <Icon icon=icondata::AiFolderAddOutlined />
                         </InputPrefix>
                     </Input>
-                    <Button button_type=ButtonType::Submit>"Add share"</Button>
+                    <Button button_type=ButtonType::Submit>"添加共享文件夹"</Button>
                 </Flex>
             </form>
 

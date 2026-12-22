@@ -635,7 +635,7 @@ impl AppContext {
                     self_clone
                         .set_add_or_remove_share_message
                         .update(|message| {
-                            *message = Some(Ok(format!("Added {} files", num_files_added)))
+                            *message = Some(Ok(format!("已添加 {} 个文件", num_files_added)))
                         });
 
                     // Re-query shares to reflect changes
@@ -660,7 +660,7 @@ impl AppContext {
                 Ok(()) => {
                     self_clone
                         .set_add_or_remove_share_message
-                        .update(|message| *message = Some(Ok("No longer sharing".to_string())));
+                        .update(|message| *message = Some(Ok("已停止共享".to_string())));
 
                     // Re-query shares to reflect changes
                     self_clone.shares_query(IndexQuery {

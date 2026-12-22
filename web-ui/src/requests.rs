@@ -122,9 +122,9 @@ pub fn Request(file: File) -> impl IntoView {
                                     file.download_status.get(),
                                     DownloadStatus::Downloaded(_)
                                 ) {
-                                    "Downloaded"
+                                    "已下载"
                                 } else {
-                                    "Requested"
+                                    "等待下载"
                                 }
                             }}
                         </span>
@@ -136,6 +136,6 @@ pub fn Request(file: File) -> impl IntoView {
             }
             .into_any()
         }
-        None => view! { <li>"Never happens"</li> }.into_any(),
+        None => view! { <li>"暂无任务"</li> }.into_any(),
     }
 }

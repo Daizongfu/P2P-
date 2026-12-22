@@ -41,9 +41,9 @@ pub fn HdpHeader(
     view! {
         <LayoutHeader class="hdp-header">
             <Flex class="header-shell">
-                <div class="brand-lockup" title="harddrive-party">
+                <div class="brand-lockup" title="P2P 视频直传">
                     <img class="hover-invert" src="hdd.png" alt="" width="54" />
-                    <span class="brand-title">"harddrive party"</span>
+                    <span class="brand-title">"P2P 视频直传"</span>
                 </div>
                 <TabList class="tab-list" selected_value>
                     <Flex>
@@ -56,7 +56,7 @@ pub fn HdpHeader(
 
                             <Flex>
                                 <Icon icon=icondata::AiHeartFilled />
-                                " Shares"
+                                " 共享"
                                 <Badge>{shared_files_size}</Badge>
                             </Flex>
                         </Tab>
@@ -69,7 +69,7 @@ pub fn HdpHeader(
 
                             <Flex>
                                 <Icon icon=icondata::FaUsersSolid />
-                                " Peers"
+                                " 设备"
                                 <Badge>{move || { peers.get().len() }}</Badge>
                             </Flex>
                         </Tab>
@@ -82,7 +82,7 @@ pub fn HdpHeader(
 
                             <Flex>
                                 <Icon icon=icondata::AiSearchOutlined />
-                                " Search"
+                                " 搜索"
                             </Flex>
                         </Tab>
                         <Tab
@@ -94,7 +94,7 @@ pub fn HdpHeader(
 
                             <Flex>
                                 <Icon icon=icondata::LuArrowUpDown />
-                                " Transfers"
+                                " 传输"
                             </Flex>
                         </Tab>
                     </Flex>

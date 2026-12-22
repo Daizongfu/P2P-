@@ -29,8 +29,8 @@ pub fn Transfers(
     let has_uploads = move || uploads.with(|uploads| uploads.iter().next().is_some());
 
     view! {
-        <h2 class="text-xl">"Transfers"</h2>
-        <h3 class="text-lg">"Requested"</h3>
+        <h2 class="text-xl">"传输任务"</h2>
+        <h3 class="text-lg">"下载任务"</h3>
         {move || {
             if has_requests() {
                 view! {
@@ -46,14 +46,14 @@ pub fn Transfers(
             } else {
                 view! {
                     <div class="empty-state empty-state--quiet">
-                        <strong>"No requested downloads"</strong>
-                        <p>"Downloads you start from peers or search results will show up here."</p>
+                        <strong>"暂无下载任务"</strong>
+                        <p>"从设备列表或搜索结果开始的下载会显示在这里。"</p>
                     </div>
                 }
                     .into_any()
             }
         }}
-        <h3 class="text-lg">"Uploads"</h3>
+        <h3 class="text-lg">"上传任务"</h3>
         {move || {
             if has_uploads() {
                 view! {
@@ -76,8 +76,8 @@ pub fn Transfers(
             } else {
                 view! {
                     <div class="empty-state empty-state--quiet">
-                        <strong>"No active uploads"</strong>
-                        <p>"Uploads appear while peers are downloading files from you."</p>
+                        <strong>"暂无上传任务"</strong>
+                        <p>"其他设备从你这里下载文件时，上传任务会显示在这里。"</p>
                     </div>
                 }
                     .into_any()

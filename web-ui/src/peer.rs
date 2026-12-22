@@ -103,14 +103,14 @@ pub fn Peer(peer: PeerInfo, is_self: bool) -> impl IntoView {
                         }}
                         " "
                         {root_size}
-                        " shared"
+                        " 已共享"
                     </div>
                     {(!is_self)
                         .then(|| {
                             view! {
                                 <div class="disconnect-wrap">
                                     <Button size=ButtonSize::Small on:click=disconnect_peer>
-                                        "Disconnect"
+                                        "断开连接"
                                     </Button>
                                 </div>
                             }
@@ -168,8 +168,8 @@ pub fn Peers(
         if app_context.get_peers.get().is_empty() {
             Either::Left(view! {
                 <div class="empty-state">
-                    <strong>"No peers connected"</strong>
-                    <p>"Paste an announce address above or connect to a known peer below."</p>
+                    <strong>"暂无已连接设备"</strong>
+                    <p>"请在上方粘贴连接地址，或连接下方的已知设备。"</p>
                 </div>
             })
         } else {
@@ -240,8 +240,8 @@ pub fn Peers(
         if known_peers.is_empty() {
             view! {
                 <div class="empty-state empty-state--quiet">
-                    <strong>"No known peers"</strong>
-                    <p>"Peers you have seen before will appear here for quick reconnects."</p>
+                    <strong>"暂无已知设备"</strong>
+                    <p>"曾经连接过的设备会显示在这里，方便再次连接。"</p>
                 </div>
             }
             .into_any()
@@ -286,7 +286,7 @@ pub fn Peers(
     let announce = move || {
         announce_address
             .get()
-            .unwrap_or("No announce address".to_string())
+            .unwrap_or("暂无连接地址".to_string())
     };
 
     let copy_to_clipboard = move |_| {
@@ -299,7 +299,7 @@ pub fn Peers(
             let promise = clipboard.write_text(
                 &announce_address
                     .get_untracked()
-                    .unwrap_or("Cannot get signal".to_string()),
+                    .unwrap_or("无法获取连接地址".to_string()),
             );
             match wasm_bindgen_futures::JsFuture::from(promise).await {
                 Ok(_) => log::info!("Copied to clipboard"),
@@ -316,7 +316,7 @@ pub fn Peers(
                         view! { <div class="announce-card__qr" inner_html=qr_svg /> }
                     })
             }} <div class="announce-card__body">
-                <span class="announce-card__label">"Announce address"</span>
+                <span class="announce-card__label">"我的连接地址"</span>
                 <div class="announce-card__value-row">
                     <code class="announce-card__value">{announce}</code>
                     <Popover trigger_type=PopoverTriggerType::Click>
@@ -329,25 +329,25 @@ pub fn Peers(
                                 />
                             </span>
                         </PopoverTrigger>
-                        "Copied"
+                        "已复制"
                     </Popover>
                 </div>
             </div>
         </div>
         <form class="peer-connect-form" on:submit=add_peer>
             <Flex class="form-row form-row--peer-connect">
-                <Input value=input_value placeholder="Paste an announce address">
+                <Input value=input_value placeholder="粘贴对方的连接地址">
                     <InputPrefix slot>
                         <Icon icon=icondata::AiUserOutlined />
                     </InputPrefix>
                 </Input>
-                <Button button_type=ButtonType::Submit>"Add peer"</Button>
+                <Button button_type=ButtonType::Submit>"添加设备"</Button>
             </Flex>
         </form>
         {show_pending_peers}
-        <h2 class="text-xl">"Connected peers"</h2>
+        <h2 class="text-xl">"已连接的设备"</h2>
         {show_peers}
-        <h2 class="text-xl">"Known peers"</h2>
+        <h2 class="text-xl">"已知设备"</h2>
         {show_known_peers}
     }
 }
@@ -358,9 +358,9 @@ fn known_peer_connect_label(announce_address: &AnnounceAddress) -> &'static str 
         .iter()
         .any(|candidate| matches!(candidate, PeerConnectionDetails::NoNat(_)))
     {
-        "Connect"
+        "连接"
     } else {
-        "Attempt connect"
+        "尝试连接"
     }
 }
 
