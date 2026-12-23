@@ -11,6 +11,7 @@ pub fn Shares(
     home_dir: ReadSignal<Option<String>>,
 ) -> impl IntoView {
     let app_context = use_context::<AppContext>().unwrap();
+    let app_context_for_peer = app_context.clone();
 
     let home_dir_if_exists = move || {
         let home_dir_option = home_dir.get();
@@ -50,6 +51,19 @@ pub fn Shares(
                             <Icon icon=icondata::AiFolderAddOutlined />
                         </InputPrefix>
                     </Input>
+                    <Button
+                        on:click=move |_| {
+                            let context = app_context.clone();
+                            let value = add_share_value;
+                            wasm_bindgen_futures::spawn_local(async move {
+                                if let Ok(Some(path)) = context.client.get_untracked().select_folder().await {
+                                    value.set(path);
+                                }
+                            });
+                        }
+                    >
+                        "浏览文件夹"
+                    </Button>
                     <Button button_type=ButtonType::Submit>"添加共享文件夹"</Button>
                 </Flex>
             </form>
@@ -81,7 +95,7 @@ pub fn Shares(
                 }
             }}
             {move || {
-                match app_context.own_peer.get() {
+                match app_context_for_peer.own_peer.get() {
                     Some(peer) => Either::Left(view! { <Peer peer is_self=true /> }),
                     None => Either::Right(view! { <span /> }),
                 }

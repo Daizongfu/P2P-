@@ -83,6 +83,8 @@ pub fn HdpUi() -> impl IntoView {
 
     let (search_results, set_search_results) = signal(Vec::<PeerPath>::new());
     let (known_peers, set_known_peers) = signal(Vec::<AnnounceAddress>::new());
+    let (speed_history, set_speed_history) =
+        signal(std::collections::HashMap::<(harddrive_party_shared::PeerId, String), Vec<u64>>::new());
 
     let (home_dir, set_home_dir) = signal(Option::<String>::None);
     let (announce_address, set_announce_address) = signal(Option::<String>::None);
@@ -103,6 +105,8 @@ pub fn HdpUi() -> impl IntoView {
         set_pending_peers,
         known_peers,
         set_known_peers,
+        speed_history,
+        set_speed_history,
     );
 
     // Get initial info
@@ -202,10 +206,49 @@ pub fn HdpUi() -> impl IntoView {
                         results.retain(|peer_path| peer_path.peer.id != peer.id);
                     });
                 }
+                UiEvent::PeerNameUpdated { peer } => {
+                    set_peers.update(|peers| {
+                        peers.retain(|existing| existing.id != peer.id);
+                        peers.insert(peer.clone());
+                    });
+                    set_files.update(|files| {
+                        let old_files = std::mem::take(files);
+                        *files = old_files
+                            .into_iter()
+                            .map(|(mut peer_path, mut file)| {
+                                if peer_path.peer.id == peer.id {
+                                    peer_path.peer = peer.clone();
+                                    file.peer = peer.clone();
+                                }
+                                (peer_path, file)
+                            })
+                            .collect();
+                    });
+                }
                 UiEvent::Uploaded(upload_info) => {
                     debug!("Uploading {:?}", upload_info);
+                    let upload_for_history = upload_info.clone();
                     set_uploads.update(|uploads| {
                         uploads.upsert(upload_info);
+                    });
+                    set_speed_history.update(|history| {
+                        let key = (upload_for_history.peer.id, upload_for_history.path.clone());
+                        let values = history.entry(key).or_default();
+                        values.push(upload_for_history.speed as u64);
+                        if values.len() > 60 {
+                            values.remove(0);
+                        }
+                    });
+                }
+                UiEvent::TransferCancelled { request_id, .. } => {
+                    set_uploads.update(|uploads| uploads.remove(request_id));
+                    set_requests.update(|requests| requests.remove(request_id));
+                    set_files.update(|files| {
+                        files.retain(|_, file| {
+                            file.request
+                                .get_untracked()
+                                .is_none_or(|request| request.request_id != request_id)
+                        });
                     });
                 }
                 UiEvent::PeerConnectionFailed { peer, error } => {
@@ -231,8 +274,16 @@ pub fn HdpUi() -> impl IntoView {
                             path,
                             bytes_read,
                             total_bytes_read,
-                            speed: _,
+                            speed,
                         } => {
+                            set_speed_history.update(|history| {
+                                let key = (download_event.peer.id, path.clone());
+                                let values = history.entry(key).or_default();
+                                values.push(speed as u64);
+                                if values.len() > 60 {
+                                    values.remove(0);
+                                }
+                            });
                             set_files.update(|files| {
                                 files
                                     .entry(PeerPath {
@@ -382,7 +433,7 @@ pub fn HdpUi() -> impl IntoView {
                             />
                             <Route
                                 path=path!("transfers")
-                                view=move || view! { <Transfers requests files uploads /> }
+                                view=move || view! { <Transfers requests files uploads speed_history /> }
                             />
                             <Route
                                 path=path!("search")

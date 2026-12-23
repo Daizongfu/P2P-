@@ -13,6 +13,7 @@ pub fn Transfers(
     requests: ReadSignal<Requests>,
     files: ReadSignal<BTreeMap<PeerPath, File>>,
     uploads: ReadSignal<Uploads>,
+    speed_history: ReadSignal<std::collections::HashMap<(harddrive_party_shared::PeerId, String), Vec<u64>>>,
 ) -> impl IntoView {
     let wishlist = move || {
         requests.with(|requests| {
@@ -24,7 +25,7 @@ pub fn Transfers(
             })
         })
     };
-    let uploads_list = move || uploads.with(|uploads| uploads.iter().cloned().collect::<Vec<_>>());
+    let uploads_list = move || uploads.with(|uploads| uploads.tasks());
     let has_requests = move || requests.with(|requests| requests.iter().next().is_some());
     let has_uploads = move || uploads.with(|uploads| uploads.iter().next().is_some());
 
@@ -62,11 +63,13 @@ pub fn Transfers(
                             <TableBody>
                                 <For
                                     each=uploads_list
-                                    key=|upload| {
+                                    key=|(request_id, upload)| {
                                         let data = upload.get_untracked();
-                                        format!("{}:{}:{}", data.peer.id, data.peer.name, data.name)
+                                        format!("{}:{}:{}:{}", request_id, data.peer.id, data.peer.name, data.name)
                                     }
-                                    children=move |upload| view! { <UploadRow upload=upload /> }
+                                    children=move |(request_id, upload)| view! {
+                                        <UploadRow upload request_id speed_history />
+                                    }
                                 />
                             </TableBody>
                         </Table>
@@ -170,6 +173,7 @@ mod tests {
 
         let mut uploads = Uploads::new();
         uploads.upsert(UploadInfo {
+            request_id: 2001,
             path: "/home/pumkin/video-archive.mkv".to_string(),
             bytes_read: 2048,
             total_size: 4096,
@@ -182,7 +186,7 @@ mod tests {
             provide_context(app_context.clone());
             view! {
                 <ConfigProvider>
-                    <Transfers requests files uploads />
+                    <Transfers requests files uploads speed_history=signal(std::collections::HashMap::new()).0 />
                 </ConfigProvider>
             }
         });
@@ -244,7 +248,7 @@ mod tests {
             provide_context(app_context_for_mount.clone());
             view! {
                 <ConfigProvider>
-                    <Transfers requests files uploads />
+                    <Transfers requests files uploads speed_history=signal(std::collections::HashMap::new()).0 />
                 </ConfigProvider>
             }
         });
@@ -324,7 +328,7 @@ mod tests {
             provide_context(app_context_for_mount.clone());
             view! {
                 <ConfigProvider>
-                    <Transfers requests files uploads />
+                    <Transfers requests files uploads speed_history=signal(std::collections::HashMap::new()).0 />
                 </ConfigProvider>
             }
         });
@@ -405,7 +409,7 @@ mod tests {
             provide_context(app_context_for_mount.clone());
             view! {
                 <ConfigProvider>
-                    <Transfers requests files uploads />
+                    <Transfers requests files uploads speed_history=signal(std::collections::HashMap::new()).0 />
                 </ConfigProvider>
             }
         });
@@ -507,7 +511,7 @@ mod tests {
             provide_context(app_context_for_mount.clone());
             view! {
                 <ConfigProvider>
-                    <Transfers requests files uploads />
+                    <Transfers requests files uploads speed_history=signal(std::collections::HashMap::new()).0 />
                 </ConfigProvider>
             }
         });
@@ -565,7 +569,7 @@ mod tests {
             provide_context(app_context_for_mount.clone());
             view! {
                 <ConfigProvider>
-                    <Transfers requests files uploads />
+                    <Transfers requests files uploads speed_history=signal(std::collections::HashMap::new()).0 />
                 </ConfigProvider>
             }
         });

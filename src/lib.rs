@@ -18,7 +18,7 @@ use crate::{
     peer::{remote_path_is_within_request, safe_remote_relative_path, Peer},
     shares::Shares,
     ui_messages::{PeerPath, UiEvent, UiServerError},
-    wire_messages::{AnnounceAddress, AnnouncePeer, Request},
+    wire_messages::{AnnounceAddress, AnnouncePeer, CancelQuery, Request},
     wishlist::{DownloadRequest, RequestedFile, WishList},
 };
 use async_stream::try_stream;
@@ -40,7 +40,7 @@ use std::{
     },
 };
 use thiserror::Error;
-use tokio::sync::{broadcast, mpsc::Sender, oneshot, Mutex};
+use tokio::sync::{broadcast, mpsc::Sender, oneshot, Mutex, RwLock};
 
 /// Maximum allowed payload size for a single length-prefixed peer message.
 const MAX_LENGTH_PREFIX_MESSAGE_SIZE: u32 = 1024 * 1024;
@@ -79,13 +79,13 @@ pub struct SharedState {
     /// Download directory
     pub download_dir: PathBuf,
     /// A name derived from our public key
-    pub name: String,
+    pub name: Arc<RwLock<String>>,
     /// Our canonical public-key identity.
     pub id: PeerId,
     /// Our own connection details
     pub announce_address: AnnounceAddress,
     /// Our signed, gossip-authorized self-announcement.
-    pub self_announcement: AnnouncePeer,
+    pub self_announcement: Arc<RwLock<AnnouncePeer>>,
     /// Signature-verified remote announcements retained for live gossip only.
     pub verified_announcements: Arc<Mutex<HashMap<PeerId, AnnouncePeer>>>,
     /// Our OS home directory path
@@ -96,6 +96,13 @@ pub struct SharedState {
     pub(crate) manually_disconnected_peers: Arc<Mutex<HashSet<PeerId>>>,
     /// Peers with an outbound connect task currently in progress.
     pub(crate) pending_outbound_connections: Arc<Mutex<HashSet<PeerId>>>,
+    /// Transfer IDs cancelled by the local user.
+    pub(crate) cancelled_downloads: Arc<Mutex<HashSet<u32>>>,
+    pub(crate) cancelled_uploads: Arc<Mutex<HashSet<u32>>>,
+    /// Per-request destination selected in the native folder picker.
+    pub(crate) download_destinations: Arc<Mutex<HashMap<u32, PathBuf>>>,
+    /// Persistent configuration tree.
+    config: sled::Tree,
     /// Channel for graceful shutdown signal
     graceful_shutdown_tx: tokio::sync::mpsc::Sender<()>,
 }
@@ -112,6 +119,7 @@ impl SharedState {
         peers: Arc<Mutex<HashMap<PeerId, Peer>>>,
         announce_address: AnnounceAddress,
         self_announcement: AnnouncePeer,
+        config: sled::Tree,
         graceful_shutdown_tx: tokio::sync::mpsc::Sender<()>,
         known_peers: KnownPeers,
     ) -> anyhow::Result<Self> {
@@ -137,14 +145,18 @@ impl SharedState {
             peer_announce_tx,
             download_dir,
             id,
-            name,
+            name: Arc::new(RwLock::new(name)),
             announce_address,
-            self_announcement,
+            self_announcement: Arc::new(RwLock::new(self_announcement)),
             verified_announcements: Default::default(),
             os_home_dir,
             shutting_down: Arc::new(AtomicBool::new(false)),
             manually_disconnected_peers: Default::default(),
             pending_outbound_connections: Default::default(),
+            cancelled_downloads: Default::default(),
+            cancelled_uploads: Default::default(),
+            download_destinations: Default::default(),
+            config,
             graceful_shutdown_tx,
         })
     }
@@ -187,6 +199,42 @@ impl SharedState {
 
     pub fn get_ui_announce_address(&self) -> String {
         self.announce_address.to_string()
+    }
+
+    pub async fn current_name(&self) -> String {
+        self.name.read().await.clone()
+    }
+
+    pub async fn set_name(&self, name: String) -> Result<(), UiServerErrorWrapper> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.chars().count() > 64 {
+            return Err(UiServerError::RequestError(
+                "设备名称不能为空且不能超过 64 个字符".to_string(),
+            )
+            .into());
+        }
+        self.config.insert(b"name", trimmed.as_bytes())?;
+        *self.name.write().await = trimmed.to_string();
+        {
+            let mut announcement = self.self_announcement.write().await;
+            announcement.name = Some(trimmed.to_string());
+            let announcement = announcement.clone();
+            let connections = self
+                .peers
+                .lock()
+                .await
+                .values()
+                .map(|peer| peer.connection.clone())
+                .collect::<Vec<_>>();
+            for connection in connections {
+                let _ = Self::request_connection(
+                    Request::AnnouncePeer(announcement.clone()),
+                    &connection,
+                )
+                .await;
+            }
+        }
+        Ok(())
     }
 
     pub async fn connect_to_peer(
@@ -244,7 +292,11 @@ impl SharedState {
         Ok(())
     }
 
-    pub async fn download(&self, peer_path: PeerPath) -> Result<u32, UiServerErrorWrapper> {
+    pub async fn download(
+        &self,
+        peer_path: PeerPath,
+        destination: Option<String>,
+    ) -> Result<u32, UiServerErrorWrapper> {
         let requested_path = safe_remote_relative_path(&peer_path.path).map_err(|err| {
             UiServerError::RequestError(format!("Invalid download path requested: {err}"))
         })?;
@@ -272,6 +324,12 @@ impl SharedState {
         };
         let mut rng = OsRng;
         let id: u32 = rng.gen();
+        if let Some(destination) = destination {
+            self.download_destinations
+                .lock()
+                .await
+                .insert(id, PathBuf::from(destination));
+        }
 
         let ls_response_stream = process_length_prefix(recv).await?;
         pin_mut!(ls_response_stream);
@@ -324,6 +382,48 @@ impl SharedState {
             }
         }
         Ok(id)
+    }
+
+    pub async fn cancel_transfer(
+        &self,
+        request_id: u32,
+        peer_id: PeerId,
+        upload: bool,
+    ) -> Result<(), UiServerErrorWrapper> {
+        if upload {
+            self.cancelled_uploads.lock().await.insert(request_id);
+            let request = Request::Cancel(CancelQuery { request_id });
+            let connection = self
+                .peers
+                .lock()
+                .await
+                .get(&peer_id)
+                .ok_or(RequestError::PeerNotFound)?
+                .connection
+                .clone();
+            let _ = Self::request_connection(request, &connection).await?;
+        } else {
+            self.cancelled_downloads.lock().await.insert(request_id);
+            let _ = self.wishlist.cancel_request(request_id);
+            self.download_destinations.lock().await.remove(&request_id);
+            // Closing the uploader's stream is immediate, while the local token
+            // also stops the receiving loop between QUIC reads.
+            if let Ok(connection) = self
+                .peers
+                .lock()
+                .await
+                .get(&peer_id)
+                .map(|p| p.connection.clone())
+                .ok_or(RequestError::PeerNotFound)
+            {
+                let _ = Self::request_connection(
+                    Request::Cancel(CancelQuery { request_id }),
+                    &connection,
+                )
+                .await;
+            }
+        }
+        Ok(())
     }
 
     /// Gracefully shut down the process
@@ -795,6 +895,7 @@ mod tests {
                 wire_messages::PeerConnectionDetails::NoNat("203.0.113.88:7088".parse().unwrap()),
                 None,
             ),
+            name: None,
             signature: [0; 64],
         };
         assert!(!forged.verify());
@@ -1025,6 +1126,7 @@ mod tests {
                     path: "test-data/somefile".to_string(),
                     start: None,
                     end: None,
+                    request_id: 42,
                 },
             )
             .await
@@ -1068,6 +1170,7 @@ mod tests {
                     path: path.clone(),
                     start: Some(start),
                     end: Some(end),
+                    request_id: 43,
                 },
             )
             .await

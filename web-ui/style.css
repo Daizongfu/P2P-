@@ -286,6 +286,14 @@ a {
 	text-align: right;
 }
 
+.speed-chart {
+	width: 150px;
+	height: 32px;
+	margin-left: 8px;
+	color: #2563eb;
+	vertical-align: middle;
+}
+
 .download-progress-text {
 	display: block;
 	overflow-wrap: anywhere;

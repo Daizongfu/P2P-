@@ -17,6 +17,8 @@ pub enum Request {
     Read(ReadQuery),
     /// Contact details of another peer
     AnnouncePeer(AnnouncePeer),
+    /// Cancel an in-flight file transfer.
+    Cancel(CancelQuery),
 }
 
 /// A request to read the remote peer's shared file index
@@ -39,6 +41,15 @@ pub struct ReadQuery {
     pub start: Option<u64>,
     /// Offset to finish reading
     pub end: Option<u64>,
+    /// Identifier of the UI transfer which owns this stream.
+    #[serde(default)]
+    pub request_id: u32,
+}
+
+/// Cancel a transfer previously started with [`ReadQuery::request_id`].
+#[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Eq, Hash)]
+pub struct CancelQuery {
+    pub request_id: u32,
 }
 
 /// A response to a `Request::Ls(IndexQuery)`
@@ -74,6 +85,9 @@ pub enum LsResponseError {
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone, Hash)]
 pub struct AnnouncePeer {
     pub announce_address: AnnounceAddress,
+    /// Optional user supplied device name. Older clients omit this field.
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(with = "BigArray")]
     pub signature: [u8; 64],
 }
@@ -118,6 +132,7 @@ mod announce_tests {
             .to_bytes();
         AnnouncePeer {
             announce_address: address,
+            name: None,
             signature,
         }
     }
@@ -152,6 +167,7 @@ mod announce_tests {
         );
         assert!(!AnnouncePeer {
             announce_address: wrong_key_address,
+            name: None,
             signature: announcement.signature,
         }
         .verify());
@@ -159,6 +175,7 @@ mod announce_tests {
         let no_domain_signature = key.sign(&codec::serialize(&address).unwrap()).to_bytes();
         assert!(!AnnouncePeer {
             announce_address: address,
+            name: None,
             signature: no_domain_signature,
         }
         .verify());

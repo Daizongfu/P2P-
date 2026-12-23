@@ -37,10 +37,18 @@ pub enum UiEvent {
     PeerDisconnected { peer: PeerInfo, error: String },
     /// A peer connection failed
     PeerConnectionFailed { peer: PeerInfo, error: String },
+    /// A peer supplied a custom display name after the connection was established.
+    PeerNameUpdated { peer: PeerInfo },
     /// Part of a file has been uploaded
     Uploaded(UploadInfo),
     /// Download
     Download(DownloadEvent),
+    /// A transfer was cancelled locally or by the other side.
+    TransferCancelled {
+        request_id: u32,
+        peer: PeerInfo,
+        path: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
@@ -70,6 +78,16 @@ pub struct UiDownloadRequest {
     pub is_dir: bool,
 }
 
+/// A UI command to cancel a transfer. `upload` means cancel the remote download
+/// which is currently receiving from this device.
+#[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
+pub struct UiCancelRequest {
+    pub request_id: u32,
+    pub peer: PeerId,
+    pub path: String,
+    pub upload: bool,
+}
+
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
 pub struct UiRequestedFile {
     pub path: String,
@@ -84,6 +102,7 @@ pub struct UiRequestedFile {
 /// Information about a current running upload
 #[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
 pub struct UploadInfo {
+    pub request_id: u32,
     pub path: String,
     pub bytes_read: u64,
     pub total_size: u64,

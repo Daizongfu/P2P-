@@ -33,6 +33,10 @@ impl Requests {
         self.0.iter().find(|(k, _v)| k.1 == id).map(|(_k, v)| v)
     }
 
+    pub fn remove(&mut self, id: u32) {
+        self.0.retain(|(_, request_id), _| *request_id != id);
+    }
+
     pub fn iter(&self) -> std::collections::btree_map::Iter<'_, (u64, u32), PeerPath> {
         self.0.iter()
     }

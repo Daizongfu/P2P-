@@ -16,7 +16,7 @@ use file::DownloadStatus;
 use futures::{stream::LocalBoxStream, StreamExt};
 use harddrive_party_shared::{
     client::Client,
-    ui_messages::{PeerInfo, PeerPath, UiRequestedFile, UiServerError},
+    ui_messages::{PeerInfo, PeerPath, UiCancelRequest, UiDownloadRequest, UiRequestedFile, UiServerError, UploadInfo},
     wire_messages::{AnnounceAddress, IndexQuery},
     PeerId,
 };
@@ -27,7 +27,6 @@ use log::{debug, warn};
 use requests::Requests;
 use std::collections::{BTreeMap, HashSet};
 use thaw::*;
-use ui_messages::UiDownloadRequest;
 use uploads::Uploads;
 
 #[component]
@@ -138,6 +137,48 @@ impl UiClient {
         }
     }
 
+    pub async fn download_to(
+        &self,
+        peer_path: &PeerPath,
+        destination: Option<String>,
+    ) -> Result<u32, AppError> {
+        match self {
+            UiClient::Real(client) => client
+                .download_to(peer_path, destination)
+                .await
+                .map_err(AppError::from),
+            #[cfg(feature = "mock-ui")]
+            UiClient::Mock(client) => client
+                .download(peer_path)
+                .await
+                .map_err(AppError::from),
+        }
+    }
+
+    pub async fn select_folder(&self) -> Result<Option<String>, AppError> {
+        match self {
+            UiClient::Real(client) => client.select_folder().await.map_err(AppError::from),
+            #[cfg(feature = "mock-ui")]
+            UiClient::Mock(_) => Ok(None),
+        }
+    }
+
+    pub async fn cancel(&self, request: &UiCancelRequest) -> Result<(), AppError> {
+        match self {
+            UiClient::Real(client) => client.cancel(request).await.map_err(AppError::from),
+            #[cfg(feature = "mock-ui")]
+            UiClient::Mock(_) => Ok(()),
+        }
+    }
+
+    pub async fn set_name(&self, name: String) -> Result<(), AppError> {
+        match self {
+            UiClient::Real(client) => client.set_name(name).await.map_err(AppError::from),
+            #[cfg(feature = "mock-ui")]
+            UiClient::Mock(_) => Ok(()),
+        }
+    }
+
     pub async fn connect(&self, announce_address: String) -> Result<(), AppError> {
         match self {
             UiClient::Real(client) => client
@@ -201,6 +242,8 @@ pub struct AppContext {
     pub set_pending_peers: WriteSignal<HashSet<String>>,
     pub get_known_peers: ReadSignal<Vec<AnnounceAddress>>,
     pub set_known_peers: WriteSignal<Vec<AnnounceAddress>>,
+    pub speed_history: ReadSignal<std::collections::HashMap<(PeerId, String), Vec<u64>>>,
+    pub set_speed_history: WriteSignal<std::collections::HashMap<(PeerId, String), Vec<u64>>>,
 }
 
 impl AppContext {
@@ -221,6 +264,8 @@ impl AppContext {
         set_pending_peers: WriteSignal<HashSet<String>>,
         get_known_peers: ReadSignal<Vec<AnnounceAddress>>,
         set_known_peers: WriteSignal<Vec<AnnounceAddress>>,
+        speed_history: ReadSignal<std::collections::HashMap<(PeerId, String), Vec<u64>>>,
+        set_speed_history: WriteSignal<std::collections::HashMap<(PeerId, String), Vec<u64>>>,
     ) -> Self {
         let (client, _set_client) = signal(client);
         Self {
@@ -239,6 +284,8 @@ impl AppContext {
             set_pending_peers,
             get_known_peers,
             set_known_peers,
+            speed_history,
+            set_speed_history,
         }
     }
 
@@ -254,6 +301,8 @@ impl AppContext {
         let (_search_results, set_search_results) = signal(Vec::<PeerPath>::new());
         let (_pending_peers, set_pending_peers) = signal(HashSet::<String>::new());
         let (known_peers, set_known_peers) = signal(Vec::<AnnounceAddress>::new());
+        let (speed_history, set_speed_history) =
+            signal(std::collections::HashMap::<(PeerId, String), Vec<u64>>::new());
 
         Self::new(
             UiClient::real("http://127.0.0.1:3030".parse().expect("url should parse")),
@@ -271,6 +320,8 @@ impl AppContext {
             set_pending_peers,
             known_peers,
             set_known_peers,
+            speed_history,
+            set_speed_history,
         )
     }
 
@@ -328,7 +379,19 @@ impl AppContext {
         let files = self.get_files;
         let set_error_message = self.set_error_message;
         spawn_local(async move {
-            match client.download(&peer_path).await {
+            let destination = match client.select_folder().await {
+                Ok(destination) => destination,
+                Err(err) => {
+                    set_error_message.update(|errors| {
+                        errors.insert(err);
+                    });
+                    return;
+                }
+            };
+            let Some(destination) = destination else {
+                return;
+            };
+            match client.download_to(&peer_path, Some(destination)).await {
                 Ok(id) => {
                     debug!("Download requested with id: {}", id);
                     let cached_file = files.with_untracked(|files| files.get(&peer_path).cloned());
@@ -384,6 +447,71 @@ impl AppContext {
                     error_messages.insert(err);
                 }),
             };
+        });
+    }
+
+    pub fn cancel_download(&self, request: UiDownloadRequest) {
+        let client = self.client.get_untracked();
+        let set_error_message = self.set_error_message;
+        let set_requests = self.set_requests;
+        let set_files = self.set_files;
+        spawn_local(async move {
+            let command = ui_messages::UiCancelRequest {
+                request_id: request.request_id,
+                peer: request.peer.id,
+                path: request.path.clone(),
+                upload: false,
+            };
+            match client.cancel(&command).await {
+                Ok(()) => {
+                    set_requests.update(|requests| {
+                        requests.remove(request.request_id);
+                    });
+                    set_files.update(|files| {
+                        files.retain(|_, file| {
+                            file.request
+                                .get_untracked()
+                                .is_none_or(|item| item.request_id != request.request_id)
+                        });
+                    });
+                }
+                Err(err) => set_error_message.update(|errors| {
+                    errors.insert(err);
+                }),
+            }
+        });
+    }
+
+    pub fn cancel_upload(&self, upload: UploadInfo) {
+        let client = self.client.get_untracked();
+        let set_error_message = self.set_error_message;
+        spawn_local(async move {
+            let command = ui_messages::UiCancelRequest {
+                request_id: upload.request_id,
+                peer: upload.peer.id,
+                path: upload.path,
+                upload: true,
+            };
+            if let Err(err) = client.cancel(&command).await {
+                set_error_message.update(|errors| {
+                    errors.insert(err);
+                });
+            }
+        });
+    }
+
+    pub fn set_name(&self, name: String) {
+        let client = self.client.get_untracked();
+        let set_error_message = self.set_error_message;
+        spawn_local(async move {
+            match client.set_name(name.clone()).await {
+                Ok(()) => {
+                    debug!("Device name updated");
+                }
+                Err(err) => set_error_message.update(|errors| {
+                    errors.insert(err);
+                }),
+            }
         });
     }
 

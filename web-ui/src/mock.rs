@@ -237,6 +237,7 @@ pub fn start_mock_events(scenario: MockScenario) -> Receiver<UiEvent> {
             upload_bytes = (upload_bytes + upload_step).min(total_bytes);
             if out_tx
                 .send(UiEvent::Uploaded(UploadInfo {
+                    request_id: 2001,
                     path: "/home/pumkin/video-archive.mkv".to_string(),
                     bytes_read: upload_bytes,
                     total_size: total_bytes,

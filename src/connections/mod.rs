@@ -115,9 +115,15 @@ impl Hdp {
             }
         };
 
-        // Derive a human-readable name from the public key
-        let (name, peer_id) =
+        // Derive a human-readable name from the public key and restore an
+        // optional user supplied name saved in the local config tree.
+        let (derived_name, peer_id) =
             certificate_to_name(CertificateDer::from_slice(&cert_der.clone()).into_owned())?;
+        let name = config_db
+            .get(b"name")?
+            .and_then(|value| String::from_utf8(value.to_vec()).ok())
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(derived_name);
 
         let peers: Arc<Mutex<HashMap<PeerId, Peer>>> = Default::default();
 
@@ -161,6 +167,7 @@ impl Hdp {
         let signing_bytes = AnnouncePeer::signing_bytes(&peer_discovery.announce_address)?;
         let self_announcement = AnnouncePeer {
             announce_address: peer_discovery.announce_address.clone(),
+            name: Some(name.clone()),
             signature: signing_key
                 .sign(&signing_bytes)
                 .as_ref()
@@ -179,6 +186,7 @@ impl Hdp {
             peers,
             peer_discovery.announce_address.clone(),
             self_announcement,
+            config_db.clone(),
             graceful_shutdown_tx,
             peer_discovery.known_peers.clone(),
         )
@@ -238,6 +246,7 @@ impl Hdp {
                 shared_state.peers.clone(),
                 shared_state.known_peers.clone(),
                 shared_state.verified_announcements.clone(),
+                shared_state.cancelled_uploads.clone(),
             ),
             server_connection,
             peer_discovery,
@@ -478,7 +487,11 @@ async fn handle_connection(
         ));
     }
 
-    debug!("[{}] Connected to peer {}", shared_state.name, peer_name);
+    debug!(
+        "[{}] Connected to peer {}",
+        shared_state.current_name().await,
+        peer_name
+    );
 
     let announce_address = maybe_peer_details.map(|peer_details| peer_details.1);
     let conn_stable_id = conn.stable_id();
@@ -518,6 +531,8 @@ async fn handle_connection(
                 peer_id,
                 shared_state.wishlist.clone(),
                 None,
+                shared_state.cancelled_downloads.clone(),
+                shared_state.download_destinations.clone(),
             );
             let peer_connection = peer.connection.clone();
             peers.insert(peer_id, peer);
@@ -532,7 +547,8 @@ async fn handle_connection(
             .await
             .remove(&peer_id);
 
-        let self_announce = Request::AnnouncePeer(shared_state.self_announcement.clone());
+        let self_announce =
+            Request::AnnouncePeer(shared_state.self_announcement.read().await.clone());
         if let Err(err) = SharedState::request_connection(self_announce, &peer_connection).await {
             warn!("Could not self-announce to {peer_name}: {err}");
         }

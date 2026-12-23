@@ -13,7 +13,9 @@ use crate::{
 use futures::FutureExt;
 use harddrive_party_shared::{
     codec::{deserialize, serialize, DecodeError},
-    wire_messages::{AnnouncePeer, IndexQuery, LsResponse, LsResponseError, ReadQuery, Request},
+    wire_messages::{
+        AnnouncePeer, CancelQuery, IndexQuery, LsResponse, LsResponseError, ReadQuery, Request,
+    },
     PeerId,
 };
 use log::{debug, error, info, warn};
@@ -48,6 +50,7 @@ struct ReadRequest {
     path: String,
     start: Option<u64>,
     end: Option<u64>,
+    request_id: u32,
     output: quinn::SendStream,
     requester: PeerInfo,
 }
@@ -63,6 +66,8 @@ pub struct Rpc {
     peers: Arc<Mutex<HashMap<PeerId, Peer>>>,
     known_peers: KnownPeers,
     verified_announcements: Arc<Mutex<HashMap<PeerId, AnnouncePeer>>>,
+    cancelled_uploads: Arc<Mutex<std::collections::HashSet<u32>>>,
+    event_broadcaster: broadcast::Sender<UiEvent>,
 }
 
 impl Rpc {
@@ -73,10 +78,12 @@ impl Rpc {
         peers: Arc<Mutex<HashMap<PeerId, Peer>>>,
         known_peers: KnownPeers,
         verified_announcements: Arc<Mutex<HashMap<PeerId, AnnouncePeer>>>,
+        cancelled_uploads: Arc<Mutex<std::collections::HashSet<u32>>>,
     ) -> Rpc {
         let uploader = Uploader {
             shares: shares.clone(),
-            event_broadcaster,
+            event_broadcaster: event_broadcaster.clone(),
+            cancelled_uploads: cancelled_uploads.clone(),
         };
         let (upload_tx, _) = uploads::spawn(move |request: ReadRequest| {
             let uploader = uploader.clone();
@@ -90,6 +97,8 @@ impl Rpc {
             peers,
             known_peers,
             verified_announcements,
+            cancelled_uploads,
+            event_broadcaster,
         }
     }
 
@@ -110,14 +119,22 @@ impl Rpc {
                             warn!("Error handling incoming index query {err}");
                         };
                     }
-                    Request::Read(ReadQuery { path, start, end }) => {
+                    Request::Read(ReadQuery {
+                        path,
+                        start,
+                        end,
+                        request_id,
+                    }) => {
                         if self
-                            .read(path, start, end, output, peer_info)
+                            .read(path, start, end, request_id, output, peer_info)
                             .await
                             .is_err()
                         {
                             warn!("Could not send read request - channel closed");
                         }
+                    }
+                    Request::Cancel(CancelQuery { request_id }) => {
+                        self.cancelled_uploads.lock().await.insert(request_id);
                     }
                     Request::AnnouncePeer(announce_peer) => {
                         let awaiting_self_announcement = self
@@ -207,6 +224,18 @@ impl Rpc {
         if let Err(err) = self.known_peers.add_peer(&announce_peer.announce_address) {
             warn!("Could not persist announce details for {sender}: {err}");
         }
+
+        let peer = PeerInfo {
+            id: sender,
+            name: announce_peer
+                .name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| PeerInfo::from_id(sender).name),
+        };
+        let _ = self
+            .event_broadcaster
+            .send(UiEvent::PeerNameUpdated { peer });
 
         self.store_and_relay_verified(announce_peer, sender).await;
     }
@@ -299,6 +328,7 @@ impl Rpc {
         path: String,
         start: Option<u64>,
         end: Option<u64>,
+        request_id: u32,
         output: quinn::SendStream,
         requester: PeerInfo,
     ) -> Result<(), RpcError> {
@@ -308,6 +338,7 @@ impl Rpc {
             path,
             start,
             end,
+            request_id,
             output,
             requester,
         };
@@ -327,12 +358,19 @@ struct Uploader {
     shares: Shares,
     /// Channel for sending messages to the UI
     event_broadcaster: broadcast::Sender<UiEvent>,
+    cancelled_uploads: Arc<Mutex<std::collections::HashSet<u32>>>,
 }
 
 impl Uploader {
     async fn upload(&self, request: ReadRequest) -> Result<(), RpcError> {
         // Skip already canceled requests before opening their files.
-        if request.output.stopped().now_or_never().is_some() {
+        if request.output.stopped().now_or_never().is_some()
+            || self
+                .cancelled_uploads
+                .lock()
+                .await
+                .contains(&request.request_id)
+        {
             return Ok(());
         }
         let stopped = request.output.stopped();
@@ -351,6 +389,7 @@ impl Uploader {
             path,
             start,
             end,
+            request_id,
             mut output,
             requester,
         } = read_request;
@@ -365,6 +404,11 @@ impl Uploader {
                 let mut last_ui_update = Instant::now();
                 let mut speedometer = Speedometer::new(speedometer::WINDOW_SIZE);
                 while let Ok(n) = file.read(&mut buf).await {
+                    if self.cancelled_uploads.lock().await.contains(&request_id)
+                        || output.stopped().now_or_never().is_some()
+                    {
+                        return Ok(());
+                    }
                     if n == 0 {
                         break;
                     }
@@ -383,6 +427,7 @@ impl Uploader {
                         if self
                             .event_broadcaster
                             .send(UiEvent::Uploaded(UploadInfo {
+                                request_id,
                                 path: path.clone(),
                                 bytes_read,
                                 total_size: size,
@@ -400,6 +445,7 @@ impl Uploader {
                 if self
                     .event_broadcaster
                     .send(UiEvent::Uploaded(UploadInfo {
+                        request_id,
                         path: path.clone(),
                         bytes_read,
                         total_size: size,
@@ -563,6 +609,7 @@ mod upload_tests {
             let uploader = Uploader {
                 shares,
                 event_broadcaster: events_tx,
+                cancelled_uploads: Arc::new(Mutex::new(std::collections::HashSet::new())),
             };
 
             let (cert, key) = generate_certificate().unwrap();
@@ -627,6 +674,7 @@ mod upload_tests {
                 path: path.into(),
                 start: None,
                 end: None,
+                request_id: 1,
                 output,
                 requester: PeerInfo::from_id(peer),
             },
@@ -763,10 +811,18 @@ mod upload_tests {
                 peers: Default::default(),
                 known_peers: KnownPeers::new(db.open_tree("peers").unwrap()),
                 verified_announcements: Default::default(),
+                cancelled_uploads: Default::default(),
+                event_broadcaster: fixture.uploader.event_broadcaster.clone(),
             };
             let (next, mut recv) = request(&client, &server, PEER_A, "shared/small").await;
-            let mut admission =
-                Box::pin(rpc.read(next.path, next.start, next.end, next.output, next.requester));
+            let mut admission = Box::pin(rpc.read(
+                next.path,
+                next.start,
+                next.end,
+                next.request_id,
+                next.output,
+                next.requester,
+            ));
             assert!(admission.as_mut().now_or_never().is_none());
             recv.stop(0u32.into()).unwrap();
             admission.await.unwrap();

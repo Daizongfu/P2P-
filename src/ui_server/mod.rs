@@ -7,8 +7,8 @@ use crate::{
     ui_server::{
         api::{
             delete_connect, delete_shares, get_info, get_known_peers, get_peers, get_request,
-            get_requests, post_close, post_connect, post_download, post_files, post_read,
-            post_shares, put_shares,
+            get_requests, post_cancel, post_close, post_connect, post_download, post_files,
+            post_read, post_shares, put_name, put_shares, select_folder,
         },
         ws::handle_socket,
     },
@@ -45,6 +45,8 @@ pub async fn http_server(
                 .route("/connect", post(post_connect))
                 .route("/files", post(post_files))
                 .route("/download", post(post_download))
+                .route("/cancel", post(post_cancel))
+                .route("/select-folder", get(select_folder))
                 .route("/shares", post(post_shares))
                 .route("/info", get(get_info))
                 .route("/known-peers", get(get_known_peers))
@@ -52,6 +54,7 @@ pub async fn http_server(
                 .route("/read", post(post_read))
                 .route("/shares", put(put_shares))
                 .route("/shares", delete(delete_shares))
+                .route("/name", put(put_name))
                 .route("/connect", delete(delete_connect))
                 .route("/requests", get(get_requests))
                 .route("/request", get(get_request))

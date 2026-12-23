@@ -87,9 +87,17 @@ pub enum FileDisplayContext {
 }
 
 #[component]
-pub fn File(file: File, is_shared: bool, context: FileDisplayContext) -> impl IntoView {
+pub fn File(
+    file: File,
+    is_shared: bool,
+    context: FileDisplayContext,
+    #[prop(optional)] upload_request_id: Option<u32>,
+    #[prop(optional)] speed_history: Vec<u64>,
+) -> impl IntoView {
     let app_context = use_context::<AppContext>().unwrap();
-    let (file_name, _set_file_name) = signal(file.name);
+    let app_context_for_status = app_context.clone();
+    let (file_name, _set_file_name) = signal(file.name.clone());
+    let file_for_cancel = file.clone();
     let peer_for_uploader = file.peer.clone();
 
     let app_context_1 = app_context.clone();
@@ -248,7 +256,19 @@ pub fn File(file: File, is_shared: bool, context: FileDisplayContext) -> impl In
                             }
                             DownloadStatus::Requested(_) => {
                                 EitherOf6::D(
-                                    view! { <span class="status-pill status-pill--pending">"等待下载"</span> },
+                                    view! {
+                                        <span class="status-pill status-pill--pending">"等待下载"</span>
+                                        {file.request.get().map(|request| {
+                                            let cancel_context = app_context_for_status.clone();
+                                            view! {
+                                            <Button size=ButtonSize::Small on:click=move |_| {
+                                                cancel_context.cancel_download(request.clone());
+                                            }>
+                                                "取消"
+                                            </Button>
+                                            }
+                                        })}
+                                    },
                                 )
                             }
                             DownloadStatus::Downloading { bytes_read, .. } => {
@@ -256,15 +276,43 @@ pub fn File(file: File, is_shared: bool, context: FileDisplayContext) -> impl In
                                     view! {
                                         <span class="transfer-state">
                                             <DownloadingFile bytes_read size=file.size />
+                                            <SpeedChart values=speed_history.clone() />
                                         </span>
+                                        {file.request.get().map(|request| {
+                                            let cancel_context = app_context_for_status.clone();
+                                            view! {
+                                            <Button size=ButtonSize::Small on:click=move |_| {
+                                                cancel_context.cancel_download(request.clone());
+                                            }>
+                                                "取消"
+                                            </Button>
+                                            }
+                                        })}
                                     },
                                 )
                             }
                             DownloadStatus::Uploading { bytes_read, total_size, speed } => {
+                                let cancel_context = app_context_for_status.clone();
+                                let cancel_file = file_for_cancel.clone();
                                 EitherOf6::F(
                                     view! {
                                         <span class="transfer-state">
                                             <UploadingFile bytes_read total_size speed />
+                                            <SpeedChart values=speed_history.clone() />
+                                            {upload_request_id.map(|request_id| view! {
+                                                <Button size=ButtonSize::Small on:click=move |_| {
+                                                    cancel_context.cancel_upload(UploadInfo {
+                                                        request_id,
+                                                        path: cancel_file.name.clone(),
+                                                        bytes_read,
+                                                        total_size,
+                                                        speed: speed as usize,
+                                                        peer: cancel_file.peer.clone(),
+                                                    });
+                                                }>
+                                                    "取消"
+                                                </Button>
+                                            })}
                                         </span>
                                     },
                                 )
@@ -275,6 +323,30 @@ pub fn File(file: File, is_shared: bool, context: FileDisplayContext) -> impl In
                 </div>
             </TableCell>
         </TableRow>
+    }
+}
+
+#[component]
+pub fn SpeedChart(values: Vec<u64>) -> impl IntoView {
+    let max = values.iter().copied().max().unwrap_or(1) as f64;
+    let points = values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let x = if values.len() <= 1 {
+                0.0
+            } else {
+                index as f64 * 100.0 / (values.len() - 1) as f64
+            };
+            let y = 30.0 - (*value as f64 / max * 28.0);
+            format!("{x:.1},{y:.1}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    view! {
+        <svg class="speed-chart" viewBox="0 0 100 30" role="img" aria-label="速度波动图">
+            <polyline points=points fill="none" stroke="currentColor" stroke-width="1.8" />
+        </svg>
     }
 }
 

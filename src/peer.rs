@@ -64,6 +64,8 @@ impl Peer {
         public_key: PeerId,
         wishlist: WishList,
         announcement: Option<AnnouncePeer>,
+        cancelled_downloads: Arc<tokio::sync::Mutex<std::collections::HashSet<u32>>>,
+        download_destinations: Arc<tokio::sync::Mutex<std::collections::HashMap<u32, PathBuf>>>,
     ) -> Self {
         let connection_clone = connection.clone();
 
@@ -77,6 +79,8 @@ impl Peer {
                 wishlist,
                 download_dir,
                 event_broadcaster,
+                cancelled_downloads,
+                download_destinations,
             )
             .await
             {
@@ -103,11 +107,20 @@ async fn process_requests(
     wishlist: WishList,
     download_dir: PathBuf,
     event_broadcaster: broadcast::Sender<UiEvent>,
+    cancelled_downloads: Arc<tokio::sync::Mutex<std::collections::HashSet<u32>>>,
+    download_destinations: Arc<tokio::sync::Mutex<std::collections::HashMap<u32, PathBuf>>>,
 ) -> anyhow::Result<()> {
     let request_stream = wishlist.requests_for_peer(public_key.as_bytes());
     pin_mut!(request_stream);
     // Handle download requests for this peer in serial
     while let Some(mut request) = request_stream.next().await {
+        if cancelled_downloads
+            .lock()
+            .await
+            .contains(&request.request_id)
+        {
+            continue;
+        }
         if let Some(reason) = connection.close_reason() {
             debug!(
                 "Stopping request processing for {} because the connection is closed: {}",
@@ -121,14 +134,21 @@ async fn process_requests(
             .unwrap_or_default();
 
         let associated_request = wishlist.get_request(request.request_id)?;
+        let request_download_dir = download_destinations
+            .lock()
+            .await
+            .get(&request.request_id)
+            .cloned()
+            .unwrap_or_else(|| download_dir.clone());
         match download(
             &request,
             &connection,
-            &download_dir,
+            &request_download_dir,
             event_broadcaster.clone(),
             peer_info.clone(),
             progress,
             associated_request.clone(),
+            cancelled_downloads.clone(),
         )
         .await
         {
@@ -183,6 +203,7 @@ async fn download(
     peer_info: PeerInfo,
     progress_request: u64,
     associated_request: DownloadRequest,
+    cancelled_downloads: Arc<tokio::sync::Mutex<std::collections::HashSet<u32>>>,
 ) -> anyhow::Result<()> {
     let id = requested_file.request_id;
     let (mut file, start_offset) =
@@ -211,6 +232,9 @@ async fn download(
         let mut last_ui_update = Instant::now();
 
         loop {
+            if cancelled_downloads.lock().await.contains(&id) {
+                return Err(anyhow!("Download cancelled"));
+            }
             // TODO try reading chunks with offset to avoid head of line blocking
             // let recv_result = recv.read(&mut buf).await;
             match recv.read(&mut buf).await {
@@ -351,6 +375,7 @@ async fn make_read_request(
         path: requested_file.path.clone(),
         start,
         end: None,
+        request_id: requested_file.request_id,
     });
 
     let (mut send, recv) = connection.open_bi().await?;

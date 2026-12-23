@@ -176,13 +176,13 @@ async fn main() -> anyhow::Result<()> {
             match hdp.ipv6_listen_addr() {
                 Some(ipv6_addr) => println!(
                     "{} listening for peers on IPv4: {} and IPv6: {}",
-                    hdp.shared_state.name.green(),
+                    hdp.shared_state.current_name().await.green(),
                     hdp.server_connection.to_string().yellow(),
                     ipv6_addr.to_string().yellow(),
                 ),
                 None => println!(
                     "{} listening for peers on {}",
-                    hdp.shared_state.name.green(),
+                    hdp.shared_state.current_name().await.green(),
                     hdp.server_connection.to_string().yellow(),
                 ),
             }
@@ -378,6 +378,7 @@ async fn main() -> anyhow::Result<()> {
                         path: peer_path,
                         start,
                         end,
+                        request_id: 0,
                     },
                 )
                 .await?;

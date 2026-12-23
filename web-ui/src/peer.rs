@@ -147,6 +147,8 @@ pub fn Peers(
     known_peers: ReadSignal<Vec<AnnounceAddress>>,
 ) -> impl IntoView {
     let app_context = use_context::<AppContext>().unwrap();
+    let app_context_for_name = app_context.clone();
+    let device_name = RwSignal::new(String::new());
     let qr_svg = move || {
         announce_address.get().and_then(|announce_address| {
             let announce_address = announce_address.trim().to_string();
@@ -344,6 +346,14 @@ pub fn Peers(
                 <Button button_type=ButtonType::Submit>"添加设备"</Button>
             </Flex>
         </form>
+        <div class="device-name-form">
+            <Input value=device_name placeholder="设备名称（可选）" />
+            <Button on:click=move |_| {
+                app_context_for_name.set_name(device_name.get());
+            }>
+                "保存设备名称"
+            </Button>
+        </div>
         {show_pending_peers}
         <h2 class="text-xl">"已连接的设备"</h2>
         {show_peers}

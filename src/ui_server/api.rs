@@ -18,7 +18,7 @@ use bytes::{BufMut, BytesMut};
 use futures::{channel::mpsc, pin_mut, SinkExt, StreamExt};
 use harddrive_party_shared::{
     codec::serialize,
-    ui_messages::{Info, PeerPath, UiDownloadRequest, UiRequestedFile},
+    ui_messages::{Info, PeerPath, UiCancelRequest, UiDownloadRequest, UiRequestedFile},
     wire_messages::ReadQuery,
     PeerId,
 };
@@ -185,15 +185,60 @@ pub async fn post_shares(
 /// Responds with a request ID as a utf-8 string
 pub async fn post_download(
     State(shared_state): State<SharedState>,
-    Bincode(peer_path): Bincode<PeerPath>,
+    Bincode((peer_path, destination)): Bincode<(PeerPath, Option<String>)>,
 ) -> Result<(StatusCode, String), UiServerErrorWrapper> {
-    let id = shared_state.download(peer_path).await?;
+    let id = shared_state.download(peer_path, destination).await?;
     // TODO consider replacing this reponse with a DownloadResponse struct with timestamp
     //         response: Ok(UiResponse::Download(DownloadResponse {
     //             download_info: DownloadInfo::Requested(get_timestamp()),
     //             path,
     //             peer_name,
     Ok((StatusCode::OK, id.to_string()))
+}
+
+/// POST `/cancel` - stop either a local download or the remote upload serving it.
+pub async fn post_cancel(
+    State(shared_state): State<SharedState>,
+    Bincode(request): Bincode<UiCancelRequest>,
+) -> Result<StatusCode, UiServerErrorWrapper> {
+    shared_state
+        .cancel_transfer(request.request_id, request.peer, request.upload)
+        .await?;
+    shared_state
+        .send_event(
+            harddrive_party_shared::ui_messages::UiEvent::TransferCancelled {
+                request_id: request.request_id,
+                peer: PeerInfo::from_id(request.peer),
+                path: request.path,
+            },
+        )
+        .await;
+    Ok(StatusCode::OK)
+}
+
+/// GET `/select-folder` - open a Windows/native folder picker on the machine
+/// running the P2P service.
+pub async fn select_folder(
+    State(_shared_state): State<SharedState>,
+) -> Result<(StatusCode, Bincode<Option<String>>), UiServerErrorWrapper> {
+    let selected = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择文件保存文件夹")
+            .pick_folder()
+            .map(|path| path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|error| UiServerError::RequestError(error.to_string()))?;
+    Ok((StatusCode::OK, Bincode(selected)))
+}
+
+/// PUT `/name` - persist and broadcast a custom local device name.
+pub async fn put_name(
+    State(shared_state): State<SharedState>,
+    name: String,
+) -> Result<StatusCode, UiServerErrorWrapper> {
+    shared_state.set_name(name).await?;
+    Ok(StatusCode::OK)
 }
 
 /// Get requested files associated with a given request ID
@@ -229,7 +274,7 @@ pub async fn get_info(
         StatusCode::OK,
         Bincode(Info {
             id: shared_state.id,
-            name: shared_state.name.clone(),
+            name: shared_state.current_name().await,
             announce_address: shared_state.get_ui_announce_address(),
             os_home_dir: shared_state.os_home_dir,
         }),
@@ -245,9 +290,18 @@ pub async fn get_peers(
         .peers
         .lock()
         .await
-        .keys()
-        .copied()
-        .map(PeerInfo::from_id)
+        .values()
+        .map(|peer| {
+            peer.announcement
+                .as_ref()
+                .and_then(|announcement| announcement.name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .map(|name| PeerInfo {
+                    id: peer.public_key,
+                    name,
+                })
+                .unwrap_or_else(|| PeerInfo::from_id(peer.public_key))
+        })
         .collect();
     Ok((StatusCode::OK, Bincode(peers)))
 }

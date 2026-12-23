@@ -507,6 +507,34 @@ impl WishList {
         Ok(updated_bytes == download_request.total_size)
     }
 
+    /// Remove a pending request and all of its file entries. This is used by
+    /// the cancel button; partially written local files are deliberately kept
+    /// so a later fresh download can still use them for resume.
+    pub fn cancel_request(&self, request_id: u32) -> Result<(), DbError> {
+        let request = self.get_request(request_id)?;
+        let request_id_buf = request_id.to_be_bytes();
+        let files = self
+            .requested_files_by_request_id
+            .scan_prefix(request_id_buf)
+            .filter_map(Result::ok)
+            .filter_map(|(key, value)| {
+                RequestedFile::from_db_by_request_id_key_value(key.to_vec(), value.to_vec())
+                    .ok()
+                    .map(|file| (key.to_vec(), file))
+            })
+            .collect::<Vec<_>>();
+        for (key, file) in files {
+            let (peer_key, _) = file.to_db_key_value(request.peer_public_key, request.timestamp);
+            self.requested_files_by_request_id.remove(key)?;
+            self.requested_files_by_peer.remove(peer_key.0)?;
+        }
+        self.requests_by_request_id.remove(request_id_buf)?;
+        self.requests_by_timestamp
+            .remove(request.timestamp.as_secs().to_be_bytes())?;
+        self.bytes_downloaded_by_request_id.remove(request_id_buf)?;
+        Ok(())
+    }
+
     /// Given a request id, return the number of bytes downloaded so far
     pub fn get_download_progress_for_request(&self, request_id: u32) -> Result<u64, DbError> {
         Ok(

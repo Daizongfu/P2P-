@@ -8,7 +8,8 @@ use crate::{
     announce_address::{AnnounceAddress, AnnounceAddressDecodeError},
     codec::{deserialize, serialize},
     ui_messages::{
-        FilesQuery, Info, PeerInfo, PeerPath, UiDownloadRequest, UiRequestedFile, UiServerError,
+        FilesQuery, Info, PeerInfo, PeerPath, UiCancelRequest, UiDownloadRequest, UiRequestedFile,
+        UiServerError,
     },
     wire_messages::{IndexQuery, LsResponse, ReadQuery},
     PeerId,
@@ -96,7 +97,7 @@ impl Client {
                     .join("api/download")
                     .map_err(|_| ClientError::InvalidUrl)?,
             )
-            .body(serialize(peer_path)?)
+            .body(serialize(&(peer_path, None::<String>))?)
             .send()
             .await?;
 
@@ -105,6 +106,77 @@ impl Client {
         }
 
         Ok(res.text().await?.parse()?)
+    }
+
+    pub async fn download_to(
+        &self,
+        peer_path: &PeerPath,
+        destination: Option<String>,
+    ) -> Result<u32, ClientError> {
+        let res = self
+            .http_client
+            .post(
+                self.ui_url
+                    .join("api/download")
+                    .map_err(|_| ClientError::InvalidUrl)?,
+            )
+            .body(serialize(&(peer_path, destination))?)
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            return Err(ClientError::from_response(res).await);
+        }
+        Ok(res.text().await?.parse()?)
+    }
+
+    pub async fn select_folder(&self) -> Result<Option<String>, ClientError> {
+        let res = self
+            .http_client
+            .get(
+                self.ui_url
+                    .join("api/select-folder")
+                    .map_err(|_| ClientError::InvalidUrl)?,
+            )
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            return Err(ClientError::from_response(res).await);
+        }
+        Ok(deserialize(res.bytes().await?)?)
+    }
+
+    pub async fn cancel(&self, request: &UiCancelRequest) -> Result<(), ClientError> {
+        let res = self
+            .http_client
+            .post(
+                self.ui_url
+                    .join("api/cancel")
+                    .map_err(|_| ClientError::InvalidUrl)?,
+            )
+            .body(serialize(request)?)
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            return Err(ClientError::from_response(res).await);
+        }
+        Ok(())
+    }
+
+    pub async fn set_name(&self, name: String) -> Result<(), ClientError> {
+        let res = self
+            .http_client
+            .put(
+                self.ui_url
+                    .join("api/name")
+                    .map_err(|_| ClientError::InvalidUrl)?,
+            )
+            .body(name)
+            .send()
+            .await?;
+        if !res.status().is_success() {
+            return Err(ClientError::from_response(res).await);
+        }
+        Ok(())
     }
 
     pub async fn connect(&self, announce_address: String) -> Result<(), ClientError> {
